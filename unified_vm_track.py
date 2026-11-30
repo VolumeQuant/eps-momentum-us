@@ -3073,6 +3073,33 @@ def _rjw(s, w):
     return ' ' * max(0, w - _dw(s)) + str(s)
 
 
+# 지수 브리핑 표시 이름 (2026-11-30 사용자 지시 — 화면 글자만. SLEEVES 키·시세 조회 로직은 그대로)
+INDEX_DISP_NAME = {'QQQM': '나스닥 2배'}
+INDEX_ALLOC_NOTE = {'QQQM': ' (ISA 418660 → 일반계좌 QLD)'}
+INDEX_HOLD_QUOTES = {'QQQM': [('QLD', 'QLD', 'usd'), ('418660.KS', '418660', 'krw')]}   # 보유 ETF 시세 줄: (야후 기호, 표시, 통화)
+
+
+def _hold_quote_line(sleeve_names):
+    """보유 ETF 시세 한 줄 — 기호마다 따로 조회, 실패한 기호는 그 항목만 뺌. 예: 'QLD 112.34 (+1.8%) · 418660 21,450원 (+1.6%)'."""
+    parts = []
+    for nm in sleeve_names:
+        for sym, disp, cur in INDEX_HOLD_QUOTES.get(nm, [(nm, nm, 'usd')]):
+            try:
+                import yfinance as yf
+                s = yf.download(sym, period='10d', auto_adjust=True, progress=False, threads=False)['Close']
+                if hasattr(s, 'columns'):
+                    s = s.iloc[:, 0]
+                s = s.dropna()
+                if len(s) < 2:
+                    raise RuntimeError('자료 2일 미만')
+                last, chg = float(s.iloc[-1]), (float(s.iloc[-1]) / float(s.iloc[-2]) - 1) * 100
+                px = f'{last:,.0f}원' if cur == 'krw' else f'{last:.2f}'
+                parts.append(f'{disp} {px} ({chg:+.1f}%)')
+            except Exception as e:
+                print(f'[{sym} 시세 조회 실패(이 항목만 생략): {e}]')
+    return ' · '.join(parts)
+
+
 def _etf_quotes(names):
     """보유 ETF (이름, 종가$, 어제%, 1년%, 52주고점대비%) — 표시 전용."""
     out = []
@@ -3246,6 +3273,7 @@ def _compose_index_and_send(test_only=False, dry=False):
     m = []
     # ── 전환 배너 (드문 날만 — 이 메시지의 유일한 행동 지시) ──
     for k, nm, _, idxn in vs.SLEEVES:
+        nm = INDEX_DISP_NAME.get(nm, nm)   # 화면 표시 이름만 (2026-11-30)
         pv = (prev or {}).get(k)   # 이전 상태에 없는 키(슬리브 구성 바뀐 첫날) = 배너 없음
         if pv and cur[k] != pv:
             if cur[k] == 'defense':
@@ -3268,7 +3296,8 @@ def _compose_index_and_send(test_only=False, dry=False):
     m += [f'<b>지수 투자 브리핑</b>  {kdt.month}월 {kdt.day}일 ({wd})', '']
     # ── 투자 비율 (2026-09-13 피드백: "공격 유지" 표현 폐기 — 비율 자체를 말한다) ──
     n_def = n_def_now
-    parts = [f'{nm} {vs.ALLOC[k]}' for k, nm, _, _ in vs.SLEEVES if cur[k] == 'boost']
+    parts = [f'{INDEX_DISP_NAME.get(nm, nm)} {vs.ALLOC[k]}{INDEX_ALLOC_NOTE.get(nm, "")}'
+             for k, nm, _, _ in vs.SLEEVES if cur[k] == 'boost']
     dfw = sum(vs.ALLOC[k] for k, _, _, _ in vs.SLEEVES if cur[k] == 'defense')
     if dfw:
         parts.append(f'방어금 {dfw}')
@@ -3290,14 +3319,10 @@ def _compose_index_and_send(test_only=False, dry=False):
                 _rjw('%+.1f%%' % chg, 6), _rjw('%+.0f%%' % yoy, 5), _rjw('%+.1f%%' % dd, 6)))
         m.append('')
     # ── 보유 ETF (컬럼 순서 = 지수 마감과 동일) ──
-    eq = _etf_quotes([nm for _, nm, _, _ in vs.SLEEVES])
-    if eq:
-        m.append('<b>보유 ETF</b>')
-        for etf, px, chg, yoy, dd in eq:
-            m.append('<code>%s%s %s %s %s</code>' % (
-                _padw(etf, 5), _rjw('$%.0f' % px, 6),
-                _rjw('%+.1f%%' % chg, 6), _rjw('%+.0f%%' % yoy, 5), _rjw('%+.1f%%' % dd, 6)))
-        m.append('')
+    # 2026-11-30: QQQM 대신 QLD · 418660 시세 한 줄 (418660 조회 실패면 그 항목만 빠짐)
+    hq = _hold_quote_line([nm for _, nm, _, _ in vs.SLEEVES])
+    if hq:
+        m += ['<b>보유 ETF</b>', hq, '']
     # ── 매도 신호 점검 (2026-09-13 7차: 감시선별 소제목+설명 구조. 정상=이상 없음 요약,
     #     이상 = 해당 줄만 🟡 + 진행 카운트) ──
     shorts = {'voo': 'S&P500', 'qqqm': '나스닥100', 'qld': '나스닥100'}
