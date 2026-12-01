@@ -3185,7 +3185,9 @@ def _ai_index_brief(idx_facts, _now=None, session_date=None):
             '★검색 결과 기사가 다른 날짜 것이면 버려라 — 날짜 확인이 최우선이다.\n\n'
             '◆작성 규칙:\n'
             '- 한국어 문어체(~습니다). 아래 5개 단락을 대괄호 라벨 그대로 시작, 단락 사이 빈 줄 1개.\n'
-            '- 각 단락 4~6문장으로 자세히. 문장은 90자 이내로 짧게 끊어라. 마크다운 헤더(#)·불릿 금지.\n'
+            # 67단계(2026-12-01 사용자 지시): 단락마다 2~3문장 · 숫자는 소수점 둘째 자리까지(구 4~6문장)
+            '- 각 단락 2~3문장으로 핵심만. 문장은 90자 이내로 짧게 끊어라. 마크다운 헤더(#)·불릿 금지.\n'
+            '- 숫자는 소수점 둘째 자리까지만 써라(예: 원/달러 1,325.38원 · 금리 4.93%).\n'
             '- 지수 등락률 수치는 메시지 상단 표에 이미 있다 — 나열·반복 금지.\n'
             '- 매수·매도·비중조절·종목 추천 등 어떤 행동 권유·시점 판단도 금지. '
             '방향 전망 단정 금지. 미확인 루머(상장설·인수설) 금지, 확인된 사실만.\n'
@@ -3433,6 +3435,56 @@ def _compose_index_and_send(test_only=False, dry=False):
         print(f'[상태 저장 실패: {_se}]')
 
 
+def _round2_numbers(t):
+    """AI 시황 숫자 소수점 둘째 자리까지(67단계) — 생성 지시의 코드 보강. 1,325.3812 → 1,325.38."""
+    import re as _re
+
+    def _f(m):
+        v = float(m.group(1).replace(',', '') + '.' + m.group(2))
+        return format(v, ',.2f') if ',' in m.group(1) else format(v, '.2f')
+    return _re.sub(r'(\d[\d,]*)\.(\d{3,})', _f, t)
+
+
+def _send_delay_notice(target, dry, err):
+    """자료 실패 날 안내 한 줄(67단계 사용자 지시) — 신호 상태 · 전환 배너 상태는 그대로.
+    채널은 하루 한 번만(상태 파일 notice_day · 가드가 보는 "date" 와 다른 키라 뒤 예약 실행이 정상 자료로 다시 시도함)."""
+    import json as _j
+    from datetime import datetime as _dt
+    print(f'[자료 실패 → 지연 안내] {type(err).__name__}: {str(err)[:200]}')
+    try:
+        saved = _j.load(open(VOO_STATE, encoding='utf-8'))
+    except Exception:
+        saved = {}
+    st = (saved.get('state') or {}).get('qqqm') if isinstance(saved.get('state'), dict) else None
+    st_txt = {'defense': '방어 중', 'boost': '보유 중'}.get(st, '직전 상태')
+    text = f'🟡 오늘 자료 지연 — 직전 상태({st_txt}) 유지, 매매 없음'
+    today = _dt.now().strftime('%Y-%m-%d')
+    print('\n' + text)
+    if dry or os.environ.get('UNIFIED_DRY_RUN') == '1':
+        print('\n[dry] 발송 생략')
+        return
+    if target == 'test':
+        tk, pid = _tg_personal()
+        _send_long(tk, pid, text)
+        print('[시험 발송 완료: 지연 안내 · 개인 대화방]')
+        return
+    if saved.get('notice_day') == today:
+        print(f'[지연 안내는 오늘({today}) 이미 보냄 — 생략]')
+        return
+    ch_id = os.environ.get('UNIFIED_CHANNEL_ID', '')
+    ch_tk = os.environ.get('UNIFIED_CHANNEL_BOT_TOKEN', '') or os.environ.get('TELEGRAM_BOT_TOKEN', '')
+    if not (ch_id and ch_tk):
+        raise RuntimeError('채널 발송 설정 없음(UNIFIED_CHANNEL_ID · TELEGRAM_BOT_TOKEN)')
+    _title = __import__('requests').get('https://api.telegram.org/bot%s/getChat' % ch_tk,
+                                        params={'chat_id': ch_id}, timeout=15).json().get('result', {}).get('title') or ''
+    if any(x in _title for x in ('한국', 'KR', 'Korea', '코리아')):
+        raise RuntimeError('[채널 발송 중단] 한국 채널: %s' % _title)
+    _send_long(ch_tk, ch_id, text)
+    print('[채널 발송 완료: 지연 안내 · 개인봇 없음]')
+    saved['notice_day'] = today
+    _j.dump(saved, open(VOO_STATE, 'w', encoding='utf-8'))
+
+
 def _compose_public_and_send(target='test', dry=False, fake=None):
     """66단계(2026-12-01 사용자 지시): 구독 채널 아침 한 통 = voo-signal compose_public() 본문 + AI 시황.
     67단계: AI 시황은 compose_public(tail=) 로 넘겨 기준 날짜 줄 뒤 · 면책 줄 앞에 들어감(UX 검토안 순서).
@@ -3447,10 +3499,15 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
         raise ValueError('target 은 test 또는 channel')
     if fake and target != 'test':
         raise ValueError('가상값(fake)은 target=test 에서만')
-    vs = _load_voo_signal()
-    if not hasattr(vs, 'compose_public'):
-        raise RuntimeError('voo-signal 에 compose_public 없음 — 체크아웃 판 확인')
-    r, cur, prev, prev_asset = _index_status(vs)
+    try:
+        vs = _load_voo_signal()
+        if not hasattr(vs, 'compose_public'):
+            raise RuntimeError('voo-signal 에 compose_public 없음 — 체크아웃 판 확인')
+        r, cur, prev, prev_asset = _index_status(vs)
+    except Exception as _de:
+        # 67단계: 자료(지수 · HY) 실패 → 실행을 실패로 끝내지 않고 짧은 안내 한 줄. 신호 상태는 안 바꿈.
+        _send_delay_notice(target, dry, _de)
+        return
     p = dict(prev or {})
     if prev_asset:
         p['_def_asset'] = prev_asset
@@ -3468,7 +3525,7 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
     tail = ['<b>오늘의 시황</b> <i>AI 작성 · %d/%d 미국장</i>' % (px_date0.month, px_date0.day)]
     if ai:
         for q in ai.split('\n'):
-            q = q.strip()
+            q = _round2_numbers(q.strip())
             if not q or ('데일리 브리핑' in q and _dw(q) < 60):
                 continue
             if q.startswith('[') and ']' in q and _dw(q) < 30:
