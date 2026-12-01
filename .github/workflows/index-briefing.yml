@@ -32,6 +32,11 @@ on:
         type: choice
         options: [test, channel]
         default: test
+      fake:
+        description: '시험 가상값(target=test 에서만): none · hold · sell · buy'
+        type: choice
+        options: [none, hold, sell, buy]
+        default: none
       voo_ref:
         description: '읽어 올 voo-signal 브랜치(시험용 · 기본 master)'
         default: 'master'
@@ -106,11 +111,12 @@ jobs:
           UNIFIED_CHANNEL_ID: ${{ (github.event_name == 'schedule' || github.event.inputs.target == 'channel') && secrets.TELEGRAM_CHAT_ID || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VOO_SIGNAL_DIR: ${{ github.workspace }}/voo-signal
+          FAKE: ${{ github.event_name != 'schedule' && github.event.inputs.target != 'channel' && github.event.inputs.fake || 'none' }}
         run: |
           if [ "${{ github.event.inputs.dry }}" = "1" ]; then
-            python unified_vm_track.py --public-dry --target "$TARGET"
+            python unified_vm_track.py --public-dry --target "$TARGET" --fake "$FAKE"
           else
-            python unified_vm_track.py --public-send --target "$TARGET"
+            python unified_vm_track.py --public-send --target "$TARGET" --fake "$FAKE"
           fi
 
       - name: Commit send-state
