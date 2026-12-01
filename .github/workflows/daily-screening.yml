@@ -3,8 +3,9 @@ name: Daily EPS Momentum Screening
 on:
   # v119 (2026-06-11): cron 재개 — 제3방안(PE<15 저평가 보유) + Top5 진입 + high30 결정적 수정
   #   테스트워크플로우 검증 완료(BE+VRT 진입, 전송 정상, 에러 없음) 후 메인 채널 발송 활성화.
-  schedule:
-    - cron: '58 20 * * 1-5'  # 화~토 KST 05:58 = 월~금 UTC 20:58
+  # 2026-12-01 정지: 텔레그램 voo-signal 한 통으로 통합
+  # schedule:
+  #   - cron: '58 20 * * 1-5'  # 화~토 KST 05:58 = 월~금 UTC 20:58
   workflow_dispatch:  # 수동 실행도 가능
 
 # v80.7 (2026-05-02): yfinance rate limit 회피 — 테스트 워크플로우와 동시 실행 시
