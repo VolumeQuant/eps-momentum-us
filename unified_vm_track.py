@@ -3433,16 +3433,20 @@ def _compose_index_and_send(test_only=False, dry=False):
         print(f'[상태 저장 실패: {_se}]')
 
 
-def _compose_public_and_send(target='test', dry=False):
-    """66단계(2026-12-01 사용자 지시): 구독 채널 아침 한 통 = voo-signal compose_public() 본문 + AI 시황(맨 아래).
+def _compose_public_and_send(target='test', dry=False, fake=None):
+    """66단계(2026-12-01 사용자 지시): 구독 채널 아침 한 통 = voo-signal compose_public() 본문 + AI 시황.
+    67단계: AI 시황은 compose_public(tail=) 로 넘겨 기준 날짜 줄 뒤 · 면책 줄 앞에 들어감(UX 검토안 순서).
     target='channel' → 채널로만(개인봇 없음) · 성공해야 전환 배너 상태 저장(실패면 예외 → 재시도 크론이 다시 보냄).
     target='test' → 개인 대화방(TELEGRAM_PRIVATE_ID)으로만 · 상태 불간섭. dry → 출력만.
+    fake='hold'|'sell'|'buy' → 시험 가상값(target=test 에서만 · 첫 줄 [시험·가상값] · AI 생략).
     전환 배너 판단은 지금처럼 이 레포 상태 파일(VOO_STATE) 기준. 구 경로 _compose_index_and_send 는 그대로 둠."""
     from datetime import datetime as _dt
     import json as _j
     import html as _html
     if target not in ('test', 'channel'):
         raise ValueError('target 은 test 또는 channel')
+    if fake and target != 'test':
+        raise ValueError('가상값(fake)은 target=test 에서만')
     vs = _load_voo_signal()
     if not hasattr(vs, 'compose_public'):
         raise RuntimeError('voo-signal 에 compose_public 없음 — 체크아웃 판 확인')
@@ -3450,32 +3454,36 @@ def _compose_public_and_send(target='test', dry=False):
     p = dict(prev or {})
     if prev_asset:
         p['_def_asset'] = prev_asset
-    _, body = vs.compose_public(r, p)
+    if fake:
+        r, p = vs.fake_case(r, fake)
     asset_key = vs.def_asset(r)[0] if hasattr(vs, 'def_asset') else 'cash'
     kdt = _dt.now()
     px_date0 = r[vs.SLEEVES[0][0]]['px_date']
-    m = body.split('\n')
-    # ── AI 시황 (맨 아래 · 구 브리핑과 같은 만들기 · 같은 서식) ──
+    # ── AI 시황 (tail · 구 브리핑과 같은 만들기 · 같은 서식 · AI 가 붙이는 큰 제목 줄은 뺌) ──
     ai = None
-    if not (dry or os.environ.get('VM_INDEX_NO_AI') == '1'):
+    if not (dry or fake or os.environ.get('VM_INDEX_NO_AI') == '1'):
         iq = _us_index_quotes()
         facts = ['%s %s (%+.2f%%)' % (nm, format(lvl, ',.0f'), chg) for nm, lvl, chg, _, _ in iq]
         ai = _ai_index_brief(facts, kdt, session_date=px_date0)
+    tail = ['<b>오늘의 시황</b> <i>AI 작성 · %d/%d 미국장</i>' % (px_date0.month, px_date0.day)]
     if ai:
-        m.append('')
         for q in ai.split('\n'):
             q = q.strip()
-            if not q:
+            if not q or ('데일리 브리핑' in q and _dw(q) < 60):
                 continue
             if q.startswith('[') and ']' in q and _dw(q) < 30:
                 lb, rest = q[1:].split(']', 1)
-                m += ['', '<b>%s</b>' % _html.escape(lb.strip(), quote=False)]
+                tail += ['', '<b>%s</b>' % _html.escape(lb.strip(), quote=False)]
                 if rest.strip():
-                    m += _wrap(_html.escape(rest.strip(), quote=False), 44)
+                    tail += _wrap(_html.escape(rest.strip(), quote=False), 44)
             else:
-                m += _wrap(_html.escape(q, quote=False), 44)
+                tail += _wrap(_html.escape(q, quote=False), 44)
+    elif fake:
+        tail += ['<i>(시험 가상값이라 AI 시황 생략)</i>']
     else:
-        m += ['', '🟡 시황 생성 실패']
+        tail += ['<i>오늘 시황은 생성 실패로 생략</i>']
+    _, body = vs.compose_public(r, p, tail=tail)
+    m = (['<b>[시험·가상값]</b>'] if fake else []) + body.split('\n')
     while m and m[-1] == '':
         m.pop()
     _norm = []
@@ -3513,7 +3521,8 @@ if __name__ == '__main__':
     # 66단계 구독자 한 통 경로 — 대상은 --target test|channel (기본 test). dry 는 출력만.
     if '--public-send' in sys.argv or '--public-dry' in sys.argv:
         _tg = sys.argv[sys.argv.index('--target') + 1] if '--target' in sys.argv else 'test'
-        _compose_public_and_send(target=_tg, dry='--public-dry' in sys.argv)
+        _fk = sys.argv[sys.argv.index('--fake') + 1] if '--fake' in sys.argv else ''
+        _compose_public_and_send(target=_tg, dry='--public-dry' in sys.argv, fake=(_fk if _fk not in ('', 'none') else None))
         sys.exit(0)
     # 지수 브리핑 테스트 경로 — 원장·채널·상태파일 불간섭이라 LOCAL_RUNNER_OFF보다 앞에 둔다.
     if '--index-test' in sys.argv or '--index-dry' in sys.argv:
