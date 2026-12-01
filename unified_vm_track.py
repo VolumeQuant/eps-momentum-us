@@ -3433,8 +3433,88 @@ def _compose_index_and_send(test_only=False, dry=False):
         print(f'[상태 저장 실패: {_se}]')
 
 
+def _compose_public_and_send(target='test', dry=False):
+    """66단계(2026-12-01 사용자 지시): 구독 채널 아침 한 통 = voo-signal compose_public() 본문 + AI 시황(맨 아래).
+    target='channel' → 채널로만(개인봇 없음) · 성공해야 전환 배너 상태 저장(실패면 예외 → 재시도 크론이 다시 보냄).
+    target='test' → 개인 대화방(TELEGRAM_PRIVATE_ID)으로만 · 상태 불간섭. dry → 출력만.
+    전환 배너 판단은 지금처럼 이 레포 상태 파일(VOO_STATE) 기준. 구 경로 _compose_index_and_send 는 그대로 둠."""
+    from datetime import datetime as _dt
+    import json as _j
+    import html as _html
+    if target not in ('test', 'channel'):
+        raise ValueError('target 은 test 또는 channel')
+    vs = _load_voo_signal()
+    if not hasattr(vs, 'compose_public'):
+        raise RuntimeError('voo-signal 에 compose_public 없음 — 체크아웃 판 확인')
+    r, cur, prev, prev_asset = _index_status(vs)
+    p = dict(prev or {})
+    if prev_asset:
+        p['_def_asset'] = prev_asset
+    _, body = vs.compose_public(r, p)
+    asset_key = vs.def_asset(r)[0] if hasattr(vs, 'def_asset') else 'cash'
+    kdt = _dt.now()
+    px_date0 = r[vs.SLEEVES[0][0]]['px_date']
+    m = body.split('\n')
+    # ── AI 시황 (맨 아래 · 구 브리핑과 같은 만들기 · 같은 서식) ──
+    ai = None
+    if not (dry or os.environ.get('VM_INDEX_NO_AI') == '1'):
+        iq = _us_index_quotes()
+        facts = ['%s %s (%+.2f%%)' % (nm, format(lvl, ',.0f'), chg) for nm, lvl, chg, _, _ in iq]
+        ai = _ai_index_brief(facts, kdt, session_date=px_date0)
+    if ai:
+        m.append('')
+        for q in ai.split('\n'):
+            q = q.strip()
+            if not q:
+                continue
+            if q.startswith('[') and ']' in q and _dw(q) < 30:
+                lb, rest = q[1:].split(']', 1)
+                m += ['', '<b>%s</b>' % _html.escape(lb.strip(), quote=False)]
+                if rest.strip():
+                    m += _wrap(_html.escape(rest.strip(), quote=False), 44)
+            else:
+                m += _wrap(_html.escape(q, quote=False), 44)
+    else:
+        m += ['', '🟡 시황 생성 실패']
+    while m and m[-1] == '':
+        m.pop()
+    _norm = []
+    for ln in m:                      # 연속 빈 줄 1개로 정규화
+        if ln == '' and (not _norm or _norm[-1] == ''):
+            continue
+        _norm.append(ln)
+    text = '\n'.join(_norm)
+    print('\n' + text.replace('<b>', '').replace('</b>', '').replace('<i>', '').replace('</i>', '')
+          .replace('<code>', '').replace('</code>', ''))
+    if dry or os.environ.get('UNIFIED_DRY_RUN') == '1':
+        print('\n[dry] 발송 생략')
+        return
+    if target == 'test':
+        tk, pid = _tg_personal()
+        _send_long(tk, pid, text)
+        print('[시험 발송 완료: 개인 대화방 · 채널 없음 · 상태 저장 안 함]')
+        return
+    ch_id = os.environ.get('UNIFIED_CHANNEL_ID', '')
+    ch_tk = os.environ.get('UNIFIED_CHANNEL_BOT_TOKEN', '') or os.environ.get('TELEGRAM_BOT_TOKEN', '')
+    if not (ch_id and ch_tk):
+        raise RuntimeError('채널 발송 설정 없음(UNIFIED_CHANNEL_ID · TELEGRAM_BOT_TOKEN)')
+    _title = __import__('requests').get('https://api.telegram.org/bot%s/getChat' % ch_tk,
+                                        params={'chat_id': ch_id}, timeout=15).json().get('result', {}).get('title') or ''
+    if any(x in _title for x in ('한국', 'KR', 'Korea', '코리아')):
+        raise RuntimeError('[채널 발송 중단] 한국 채널: %s' % _title)
+    _send_long(ch_tk, ch_id, text)
+    print(f'[채널 발송 완료: {_title or "제목 없음"} · 개인봇 없음]')
+    _j.dump({'state': cur, 'def_asset': asset_key, 'date': kdt.strftime('%Y-%m-%d')},
+            open(VOO_STATE, 'w', encoding='utf-8'))
+
+
 if __name__ == '__main__':
     sys.path.insert(0, HERE)
+    # 66단계 구독자 한 통 경로 — 대상은 --target test|channel (기본 test). dry 는 출력만.
+    if '--public-send' in sys.argv or '--public-dry' in sys.argv:
+        _tg = sys.argv[sys.argv.index('--target') + 1] if '--target' in sys.argv else 'test'
+        _compose_public_and_send(target=_tg, dry='--public-dry' in sys.argv)
+        sys.exit(0)
     # 지수 브리핑 테스트 경로 — 원장·채널·상태파일 불간섭이라 LOCAL_RUNNER_OFF보다 앞에 둔다.
     if '--index-test' in sys.argv or '--index-dry' in sys.argv:
         _compose_index_and_send(test_only=True, dry='--index-dry' in sys.argv)
