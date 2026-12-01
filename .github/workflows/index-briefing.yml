@@ -8,12 +8,23 @@ name: Index Briefing
 # 중복 발송 가드 = voo_state_unified.json의 date(발송 성공 시 갱신·커밋).
 # ★2026-12-01 66단계(사용자 지시): 본문 = voo-signal compose_public()(구독자용 한 통) + AI 시황(맨 아래).
 #   정기 실행 = 채널로만(개인봇 없음). 수동 실행 = target 입력(test = 개인 대화방만 · channel = 채널만, 기본 test).
-#   시각 = voo-signal(07:37) 뒤 08:07 · 재시도 08:47. 전환 배너는 이 레포 상태 파일 기준(그대로).
+#   전환 배너는 이 레포 상태 파일 기준(그대로).
+# ★2026-12-01 GitHub 예약 지연 대책(사용자 지시): KST 06:17 · 06:43 · 07:17 · 07:43 · 08:17 · 09:17 · 10:17 · 11:17 여러 번 걸고
+#   가장 먼저 뜬 실행이 채널에 보내고 상태를 커밋 → 나머지는 가드로 바로 끝남. concurrency 그룹으로 한 번에 하나씩.
+#   가드는 원격 master 최신 상태 파일을 읽음 — 예약 실행은 예약이 만들어진 순간의 커밋을 체크아웃하므로
+#   (앞 실행의 '오늘 보냄' 커밋 전에 대기열에 들어간 실행) 체크아웃 파일만 보면 두 번 보낼 수 있음.
 
 on:
   schedule:
-    - cron: '7 23 * * 0-5'    # UTC 일~금 23:07 = KST 월~토 08:07 (voo-signal 07:37 뒤)
-    - cron: '47 23 * * 0-5'   # KST 월~토 08:47 (재시도 — 가드가 중복 차단)
+    # KST 월~토. 06:17 ~ 08:17 = UTC 전날(일~금) · 09:17 ~ 11:17 = UTC 같은 날(월~토)
+    - cron: '17 21 * * 0-5'   # KST 06:17
+    - cron: '43 21 * * 0-5'   # KST 06:43
+    - cron: '17 22 * * 0-5'   # KST 07:17
+    - cron: '43 22 * * 0-5'   # KST 07:43
+    - cron: '17 23 * * 0-5'   # KST 08:17
+    - cron: '17 0 * * 1-6'    # KST 09:17
+    - cron: '17 1 * * 1-6'    # KST 10:17
+    - cron: '17 2 * * 1-6'    # KST 11:17
   workflow_dispatch:
     inputs:
       target:
@@ -45,12 +56,18 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Skip if already sent today (수동 dispatch 제외)
+      - name: Skip if already sent today (정기 실행만 건너뜀 · 수동은 판정만 출력)
         id: guard
-        if: github.event_name != 'workflow_dispatch'
         run: |
           TODAY=$(TZ=Asia/Seoul date +%Y-%m-%d)
-          if grep -q "\"date\": \"$TODAY\"" data_cache/voo_state_unified.json 2>/dev/null; then
+          git fetch -q origin master
+          if git show origin/master:data_cache/voo_state_unified.json 2>/dev/null | grep -q "\"date\": \"$TODAY\""; then
+            SENT=yes
+          else
+            SENT=no
+          fi
+          echo "가드: 오늘($TODAY) 채널 발송 기록(원격 master 최신) = $SENT · 실행 종류 = ${{ github.event_name }}"
+          if [ "$SENT" = "yes" ] && [ "${{ github.event_name }}" = "schedule" ]; then
             echo "이미 오늘($TODAY) 발송됨 — 스킵"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
