@@ -3445,6 +3445,13 @@ def _round2_numbers(t):
     return _re.sub(r'(\d[\d,]*)\.(\d{3,})', _f, t)
 
 
+def _first_sentences(t, n=3):
+    """AI 시황 단락을 앞 n문장까지만(67단계 사용자 지시 · 생성 지시가 안 지켜져 코드로 자름). '~다.' 단위."""
+    import re as _re
+    ends = [m.end() for m in _re.finditer(r'다\.(?=\s|$)', t)]
+    return t[:ends[n - 1]].strip() if len(ends) > n else t
+
+
 def _send_delay_notice(target, dry, err):
     """자료 실패 날 안내 한 줄(67단계 사용자 지시) — 신호 상태 · 전환 배너 상태는 그대로.
     채널은 하루 한 번만(상태 파일 notice_day · 가드가 보는 "date" 와 다른 키라 뒤 예약 실행이 정상 자료로 다시 시도함)."""
@@ -3532,9 +3539,9 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
                 lb, rest = q[1:].split(']', 1)
                 tail += ['', '<b>%s</b>' % _html.escape(lb.strip(), quote=False)]
                 if rest.strip():
-                    tail += _wrap(_html.escape(rest.strip(), quote=False), 44)
+                    tail += _wrap(_html.escape(_first_sentences(rest.strip()), quote=False), 44)
             else:
-                tail += _wrap(_html.escape(q, quote=False), 44)
+                tail += _wrap(_html.escape(_first_sentences(q), quote=False), 44)
     elif fake:
         tail += ['<i>(시험 가상값이라 AI 시황 생략)</i>']
     else:
