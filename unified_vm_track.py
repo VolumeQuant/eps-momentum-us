@@ -3468,11 +3468,13 @@ def _first_sentences(t, n=3):
 _AI_DROP_PHRASES = ('확인되지 않', '검색 결과', '정보가 없')   # v12: 이런 말이 든 문장은 통째로 뺌
 _AI_NO_NUM = ('금리·환율', '매크로 이슈')                      # v12: 이 두 칸은 숫자(0~9)가 든 문장 뺌(지수 숫자는 위 표가 정본)
 _AI_SCHEDULE = '이번 주 일정'                                   # v12: 이 칸은 '실적' 든 문장 뺌(기업 실적 일정 금지 · 공식 일정만)
+_AI_REF_HEADS = ('이는', '이것은', '이러한', '이에 따라', '이로 인해', '이 때문에')  # v12: 숫자 문장 바로 뒤 지시어 문장도 뺌
 
 
 def _ai_tail_lines(ai):
     """v12(2026-12-03 사용자 지시) AI 시황 → 메시지 줄. 단락([라벨]) 단위로 모아서:
-    마크다운 기호 지움 → 위 세 말이 든 문장 삭제 → 금리·환율 · 매크로 이슈 칸은 숫자(0~9) 든 문장 삭제 →
+    마크다운 기호 지움 → 위 세 말이 든 문장 삭제 → 금리·환율 · 매크로 이슈 칸은 숫자(0~9) 든 문장 삭제
+    (+ 그 바로 다음 문장이 이는 · 이것은 · 이러한 · 이에 따라 · 이로 인해 · 이 때문에로 시작하면 그것도) →
     이번 주 일정 칸은 '실적' 든 문장 삭제 →
     단락마다 앞 3문장 → 소제목 <b> · 단락 사이 빈 줄 하나. 문장이 다 빠진 단락은 칸째 뺌. 다 빠지면 []."""
     import re as _re
@@ -3496,7 +3498,18 @@ def _ai_tail_lines(ai):
         sents = [x.strip() for x in _re.split(r'(?<=다\.)\s+', body) if x.strip()]
         sents = [x for x in sents if not any(k in x for k in _AI_DROP_PHRASES)]
         if lb in _AI_NO_NUM:
-            sents = [x for x in sents if not _re.search(r'[0-9]', x)]
+            # 숫자 문장을 지우면 바로 다음 문장이 지시어(이는 · 이것은 …)로 시작할 때 그 문장도 지움(앞 문장이 살아 있으면 둘 다 유지)
+            keep, dropped = [], False
+            for x in sents:
+                if _re.search(r'[0-9]', x):
+                    dropped = True
+                    continue
+                if dropped and x.startswith(_AI_REF_HEADS):
+                    dropped = False
+                    continue
+                keep.append(x)
+                dropped = False
+            sents = keep
         if lb == _AI_SCHEDULE:
             sents = [x for x in sents if '실적' not in x]
         sents = sents[:3]
@@ -3570,6 +3583,10 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
         # 67단계: 자료(지수 · HY) 실패 → 실행을 실패로 끝내지 않고 짧은 안내 한 줄. 신호 상태는 안 바꿈.
         _send_delay_notice(target, dry, _de)
         return
+    # v12(2026-12-03 사용자 지시): KRX 휴장 표 경고 — 실행 로그에만(채널 · 구독자 메시지에는 안 넣음)
+    _kw = vs.krx_table_warning() if hasattr(vs, 'krx_table_warning') else None
+    if _kw:
+        print(_kw)
     p = dict(prev or {})
     if prev_asset:
         p['_def_asset'] = prev_asset
