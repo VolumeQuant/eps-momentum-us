@@ -3188,6 +3188,10 @@ def _ai_index_brief(idx_facts, _now=None, session_date=None):
             # 67단계(2026-12-01 사용자 지시): 단락마다 2~3문장 · 숫자는 소수점 둘째 자리까지(구 4~6문장)
             '- 각 단락 2~3문장으로 핵심만. 문장은 90자 이내로 짧게 끊어라. 마크다운 헤더(#)·불릿 금지.\n'
             '- 숫자는 소수점 둘째 자리까지만 써라(예: 원/달러 1,325.38원 · 금리 4.93%).\n'
+            # v12(2026-12-03 사용자 지시): 금리·환율 · 매크로 이슈 칸은 숫자 없이 방향만 · 발표 전 지표 금지
+            '- ★[금리·환율]과 [매크로 이슈] 단락에는 숫자(%, bp, 수치)를 쓰지 마라. 방향만 써라'
+            '(예: 올랐습니다 · 내렸습니다 · 예상을 밑돌았습니다).\n'
+            '- ★아직 발표되지 않은 지표의 결과는 쓰지 마라. 확인하지 못한 내용은 언급하지 말고 그냥 빼라.\n'
             '- 지수 등락률 수치는 메시지 상단 표에 이미 있다 — 나열·반복 금지.\n'
             '- 매수·매도·비중조절·종목 추천 등 어떤 행동 권유·시점 판단도 금지. '
             '방향 전망 단정 금지. 미확인 루머(상장설·인수설) 금지, 확인된 사실만.\n'
@@ -3198,9 +3202,9 @@ def _ai_index_brief(idx_facts, _now=None, session_date=None):
             f'[기업·산업] {sess} 세션을 움직인 기업·산업 뉴스 2~3개를 상세히 — 무슨 일이 '
             '있었고, 시장이 어떻게 반응했고, 왜 지수 투자자에게 의미가 있는지.\n'
             f'[금리·환율] {sess}의 미국 10년물·2년물 금리와 달러 인덱스, 원/달러 환율 — '
-            '수치와 그렇게 움직인 이유.\n'
-            f'[매크로 이슈] {sess}에 발표된 경제지표 결과(예상 대비 실제)와 지금 시장이 소화 '
-            '중인 거시 이슈(연준 경로·물가·고용·유가·지정학)를 깊이 있게.\n'
+            '숫자 없이 오름·내림 방향과 그렇게 움직인 이유.\n'
+            f'[매크로 이슈] {sess}에 실제로 발표된 경제지표 결과(숫자 없이 예상 상회·하회 등 방향만)와 '
+            '지금 시장이 소화 중인 거시 이슈(연준 경로·물가·고용·유가·지정학).\n'
             '[이번 주 일정] 앞으로 5거래일 내 미국 경제지표·연준 일정·주요 기업 실적 발표와 '
             '각각의 관전 포인트.')
         # 2026-12-03 고장 수리(사용자 지시): 무료 등급에서 2.5-flash 한도가 없어 첫 호출부터 429
@@ -3461,6 +3465,44 @@ def _first_sentences(t, n=3):
     return t[:ends[n - 1]].strip() if len(ends) > n else t
 
 
+_AI_DROP_PHRASES = ('확인되지 않', '검색 결과', '정보가 없')   # v12: 이런 말이 든 문장은 통째로 뺌
+_AI_NO_NUM = ('금리·환율', '매크로 이슈')                      # v12: 이 두 칸은 숫자 문장(% · bp) 뺌(지수 숫자는 위 표가 정본)
+
+
+def _ai_tail_lines(ai):
+    """v12(2026-12-03 사용자 지시) AI 시황 → 메시지 줄. 단락([라벨]) 단위로 모아서:
+    마크다운 기호 지움 → 위 세 말이 든 문장 삭제 → 금리·환율 · 매크로 이슈 칸은 % · 숫자+bp 문장 삭제 →
+    단락마다 앞 3문장 → 소제목 <b> · 단락 사이 빈 줄 하나. 문장이 다 빠진 단락은 칸째 뺌. 다 빠지면 []."""
+    import re as _re
+    import html as _h
+    secs, cur = [], None
+    for q in ai.split('\n'):
+        q = _round2_numbers(q.replace('**', '').replace('__', '').replace('`', '').strip().lstrip('#').strip())
+        if not q or ('데일리 브리핑' in q and _dw(q) < 60):
+            continue
+        m = _re.match(r'^\[([^\]]{1,20})\]\s*(.*)$', q)
+        if m:
+            cur = [m.group(1).strip(), m.group(2).strip()]
+            secs.append(cur)
+        elif cur is None:
+            cur = ['', q]
+            secs.append(cur)
+        else:
+            cur[1] = (cur[1] + ' ' + q).strip()
+    out = []
+    for lb, body in secs:
+        sents = [x.strip() for x in _re.split(r'(?<=다\.)\s+', body) if x.strip()]
+        sents = [x for x in sents if not any(k in x for k in _AI_DROP_PHRASES)]
+        if lb in _AI_NO_NUM:
+            sents = [x for x in sents if not _re.search(r'%|퍼센트|\d\s*(bp|bps|베이시스)', x, _re.I)]
+        sents = sents[:3]
+        if not sents:
+            continue
+        if lb:
+            out += ['', '<b>%s</b>' % _h.escape(lb, quote=False)]
+        out += _wrap(_h.escape(' '.join(sents), quote=False), 44)
+    return out
+
 def _send_delay_notice(target, dry, err):
     """자료 실패 날 안내 한 줄(67단계 사용자 지시) — 신호 상태 · 전환 배너 상태는 그대로.
     채널은 하루 한 번만(상태 파일 notice_day · 가드가 보는 "date" 와 다른 키라 뒤 예약 실행이 정상 자료로 다시 시도함)."""
@@ -3545,18 +3587,9 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
     # v12(2026-12-03 사용자 지시): 시황은 생성됐을 때만 넣음 · 실패하면 칸째 빼고 실패 문구도 없음.
     #   ** · ` · # 같은 마크다운 기호는 지움(소제목은 <b>) · 가상값 시험은 시황 칸 없음.
     tail = ['<b>오늘의 시황</b> <i>AI 작성 · %d/%d 미국장</i>' % (px_date0.month, px_date0.day)]
-    if ai:
-        for q in ai.split('\n'):
-            q = _round2_numbers(q.replace('**', '').replace('__', '').replace('`', '').strip().lstrip('#').strip())
-            if not q or ('데일리 브리핑' in q and _dw(q) < 60):
-                continue
-            if q.startswith('[') and ']' in q and _dw(q) < 30:
-                lb, rest = q[1:].split(']', 1)
-                tail += ['', '<b>%s</b>' % _html.escape(lb.strip(), quote=False)]
-                if rest.strip():
-                    tail += _wrap(_html.escape(_first_sentences(rest.strip()), quote=False), 44)
-            else:
-                tail += _wrap(_html.escape(_first_sentences(q), quote=False), 44)
+    ai_lines = _ai_tail_lines(ai) if ai else []
+    if ai_lines:
+        tail += ai_lines
     elif _trial and not fake:
         tail += ['<i>(시험 실행이라 생략)</i>']
     else:
