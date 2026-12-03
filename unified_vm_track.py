@@ -3203,21 +3203,26 @@ def _ai_index_brief(idx_facts, _now=None, session_date=None):
             '중인 거시 이슈(연준 경로·물가·고용·유가·지정학)를 깊이 있게.\n'
             '[이번 주 일정] 앞으로 5거래일 내 미국 경제지표·연준 일정·주요 기업 실적 발표와 '
             '각각의 관전 포인트.')
-        for model in ('gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.5-flash'):
+        # 2026-12-03 고장 수리(사용자 지시): 무료 등급에서 2.5-flash 한도가 없어 첫 호출부터 429
+        #   → 무료 등급 텍스트 모델 2.5-flash-lite(분당 10 · 하루 20)로 교체. 검색 그라운딩은 그대로.
+        #   한 실행당 최대 2번(첫 시도 + 재시도 1번) · 429 는 재시도 없이 바로 시황 생략.
+        model = 'gemini-2.5-flash-lite'
+        for _try in (1, 2):
             try:
                 resp = client.models.generate_content(
                     model=model, contents=prompt,
                     config=types.GenerateContentConfig(tools=[tool], temperature=0.2))
                 txt = (resp.text or '').strip()
                 if txt and all(lb in txt for lb in labels):
+                    print(f'[AI 시황 {model}: 시도 {_try} 성공]')
                     return txt
-                if txt:
-                    print(f'[AI 시황 {model}: 라벨 형식 미달 → 재시도]')
+                print(f'[AI 시황 {model}: 시도 {_try} 라벨 형식 미달' + (' → 1번 더]' if _try == 1 else ' → 생략]'))
             except Exception as _e:
-                print(f'[AI 시황 {model} 실패: {str(_e)[:120]}]')
-                if '429' in str(_e) or 'RESOURCE_EXHAUSTED' in str(_e):
-                    import time as _t2
-                    _t2.sleep(65)
+                _msg = str(_e)
+                print(f'[AI 시황 {model} 시도 {_try} 실패: {_msg[:300]}]')
+                if '429' in _msg or 'RESOURCE_EXHAUSTED' in _msg:
+                    print('[AI 시황: 429 — 재시도 없이 생략]')
+                    return None
         return None
     except Exception as e:
         print(f'[AI 시황 스킵: {e}]')
@@ -3377,7 +3382,9 @@ def _compose_index_and_send(test_only=False, dry=False):
     # ── AI 시황 (라벨 → 섹션 제목으로 승격, 별도 헤더 없음) ──
     facts = ['%s %s (%+.2f%%)' % (nm, format(lvl, ',.0f'), chg) for nm, lvl, chg, _, _ in iq]
     ai = None
-    if not (dry or os.environ.get('VM_INDEX_NO_AI') == '1'):
+    # 2026-12-03: 구 경로는 시험 전용(--index-test · --index-dry) → Gemini 안 부름(VM_INDEX_AI_TEST=1 만 예외)
+    if not ((dry or (test_only and os.environ.get('VM_INDEX_AI_TEST') != '1'))
+            or os.environ.get('VM_INDEX_NO_AI') == '1'):
         ai = _ai_index_brief(facts, kdt, session_date=px_date0)
     if ai:
         m.append('')
@@ -3394,6 +3401,8 @@ def _compose_index_and_send(test_only=False, dry=False):
                 m += _wrap(_html.escape(p, quote=False), 44)
         while m and m[-1] == '':
             m.pop()
+    elif dry or (test_only and os.environ.get('VM_INDEX_AI_TEST') != '1'):
+        m += ['', '<i>(시험 실행이라 생략)</i>']
     else:
         m += ['', '🟡 시황 생성 실패']
     _norm = []
@@ -3525,7 +3534,11 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
     px_date0 = r[vs.SLEEVES[0][0]]['px_date']
     # ── AI 시황 (tail · 구 브리핑과 같은 만들기 · 같은 서식 · AI 가 붙이는 큰 제목 줄은 뺌) ──
     ai = None
-    if not (dry or fake or os.environ.get('VM_INDEX_NO_AI') == '1'):
+    # 2026-12-03: 시험(target=test · dry · 가상값)에서는 Gemini 를 부르지 않음(무료 한도 하루 20).
+    #   VM_INDEX_AI_TEST=1 이면 target=test 에서도 1회 실제 호출(모델 확인용 · 워크플로 입력 ai_test).
+    _ai_test = os.environ.get('VM_INDEX_AI_TEST') == '1'
+    _trial = dry or bool(fake) or (target == 'test' and not _ai_test)
+    if not (_trial or os.environ.get('VM_INDEX_NO_AI') == '1'):
         iq = _us_index_quotes()
         facts = ['%s %s (%+.2f%%)' % (nm, format(lvl, ',.0f'), chg) for nm, lvl, chg, _, _ in iq]
         ai = _ai_index_brief(facts, kdt, session_date=px_date0)
@@ -3542,8 +3555,8 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
                     tail += _wrap(_html.escape(_first_sentences(rest.strip()), quote=False), 44)
             else:
                 tail += _wrap(_html.escape(_first_sentences(q), quote=False), 44)
-    elif fake:
-        tail += ['<i>(시험 가상값이라 AI 시황 생략)</i>']
+    elif _trial:
+        tail += ['<i>(시험 실행이라 생략)</i>']
     else:
         tail += ['<i>오늘 시황은 생성 실패로 생략</i>']
     _, body = vs.compose_public(r, p, tail=tail)

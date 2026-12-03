@@ -43,6 +43,9 @@ on:
       dry:
         description: '1이면 발송 · 상태 저장 없이 브리핑 전문만 로그에 출력(--index-dry)'
         default: ''
+      ai_test:
+        description: '1이면 target=test 에서도 Gemini 시황을 실제로 부름(모델 확인용 · 무료 한도 하루 20)'
+        default: ''
 
 concurrency:
   group: index-briefing
@@ -112,6 +115,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VOO_SIGNAL_DIR: ${{ github.workspace }}/voo-signal
           FAKE: ${{ github.event_name != 'schedule' && github.event.inputs.target != 'channel' && github.event.inputs.fake || 'none' }}
+          VM_INDEX_AI_TEST: ${{ github.event_name != 'schedule' && github.event.inputs.target != 'channel' && github.event.inputs.ai_test || '' }}
         run: |
           if [ "${{ github.event.inputs.dry }}" = "1" ]; then
             python unified_vm_track.py --public-dry --target "$TARGET" --fake "$FAKE"
