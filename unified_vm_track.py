@@ -3542,10 +3542,12 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
         iq = _us_index_quotes()
         facts = ['%s %s (%+.2f%%)' % (nm, format(lvl, ',.0f'), chg) for nm, lvl, chg, _, _ in iq]
         ai = _ai_index_brief(facts, kdt, session_date=px_date0)
+    # v12(2026-12-03 사용자 지시): 시황은 생성됐을 때만 넣음 · 실패하면 칸째 빼고 실패 문구도 없음.
+    #   ** · ` · # 같은 마크다운 기호는 지움(소제목은 <b>) · 가상값 시험은 시황 칸 없음.
     tail = ['<b>오늘의 시황</b> <i>AI 작성 · %d/%d 미국장</i>' % (px_date0.month, px_date0.day)]
     if ai:
         for q in ai.split('\n'):
-            q = _round2_numbers(q.strip())
+            q = _round2_numbers(q.replace('**', '').replace('__', '').replace('`', '').strip().lstrip('#').strip())
             if not q or ('데일리 브리핑' in q and _dw(q) < 60):
                 continue
             if q.startswith('[') and ']' in q and _dw(q) < 30:
@@ -3555,10 +3557,10 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
                     tail += _wrap(_html.escape(_first_sentences(rest.strip()), quote=False), 44)
             else:
                 tail += _wrap(_html.escape(_first_sentences(q), quote=False), 44)
-    elif _trial:
+    elif _trial and not fake:
         tail += ['<i>(시험 실행이라 생략)</i>']
     else:
-        tail += ['<i>오늘 시황은 생성 실패로 생략</i>']
+        tail = None
     _, body = vs.compose_public(r, p, tail=tail)
     m = (['<b>[시험·가상값]</b>'] if fake else []) + body.split('\n')
     while m and m[-1] == '':
@@ -3569,8 +3571,7 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
             continue
         _norm.append(ln)
     text = '\n'.join(_norm)
-    print('\n' + text.replace('<b>', '').replace('</b>', '').replace('<i>', '').replace('</i>', '')
-          .replace('<code>', '').replace('</code>', ''))
+    print('\n' + __import__('re').sub(r'</?(b|i|code|pre|blockquote)( expandable)?>', '', text))
     if dry or os.environ.get('UNIFIED_DRY_RUN') == '1':
         print('\n[dry] 발송 생략')
         return
