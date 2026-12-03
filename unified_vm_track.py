@@ -3646,6 +3646,29 @@ def _compose_public_and_send(target='test', dry=False, fake=None):
     print(f'[채널 발송 완료: {_title or "제목 없음"} · 개인봇 없음]')
     _j.dump({'state': cur, 'def_asset': asset_key, 'date': kdt.strftime('%Y-%m-%d')},
             open(VOO_STATE, 'w', encoding='utf-8'))
+    _krx_warn_private(vs)
+
+
+def _krx_warn_private(vs, today=None, sender=None):
+    """v12(2026-12-03 사용자 지시): KRX 휴장 표 경고가 있는 날만 개인봇으로 그 한 줄(채널 메시지에는 안 넣음).
+    채널 발송 성공 뒤에만 부름 → 가드가 뒤 예약 실행을 건너뛰므로 하루 한 번. 경고 없는 날은 아무것도 안 보냄.
+    개인봇 실패는 채널 실행을 실패로 만들지 않음. 반환 = 보낸 글(안 보냈으면 None)."""
+    msg = vs.krx_table_warning(today) if hasattr(vs, 'krx_table_warning') else None
+    if not msg:
+        return None
+    try:
+        if sender is None:
+            import requests
+            tk, pid = _tg_personal()
+            requests.post('https://api.telegram.org/bot%s/sendMessage' % tk,
+                          data={'chat_id': pid, 'text': msg}, timeout=15).raise_for_status()
+        else:
+            sender(msg)
+        print('[KRX 휴장 표 경고: 개인봇 발송 완료]')
+        return msg
+    except Exception as _e:
+        print('[KRX 휴장 표 경고: 개인봇 발송 실패 — %s]' % type(_e).__name__)
+        return None
 
 
 if __name__ == '__main__':

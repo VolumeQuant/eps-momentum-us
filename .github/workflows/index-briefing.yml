@@ -110,7 +110,8 @@ jobs:
           TZ: 'Asia/Seoul'
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TARGET: ${{ github.event_name == 'schedule' && 'channel' || github.event.inputs.target || 'test' }}
-          TELEGRAM_PRIVATE_ID: ${{ (github.event_name != 'schedule' && github.event.inputs.target != 'channel') && secrets.TELEGRAM_PRIVATE_ID || '' }}
+          # 2026-12-03: 채널 실행에도 개인봇 id 를 넘김 — KRX 휴장 표 경고가 있는 날만 개인봇으로 한 줄(_krx_warn_private). 채널 본문은 그대로.
+          TELEGRAM_PRIVATE_ID: ${{ secrets.TELEGRAM_PRIVATE_ID }}
           UNIFIED_CHANNEL_ID: ${{ (github.event_name == 'schedule' || github.event.inputs.target == 'channel') && secrets.TELEGRAM_CHAT_ID || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VOO_SIGNAL_DIR: ${{ github.workspace }}/voo-signal
