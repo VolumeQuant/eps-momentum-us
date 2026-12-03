@@ -3205,8 +3205,8 @@ def _ai_index_brief(idx_facts, _now=None, session_date=None):
             '숫자 없이 오름·내림 방향과 그렇게 움직인 이유.\n'
             f'[매크로 이슈] {sess}에 실제로 발표된 경제지표 결과(숫자 없이 예상 상회·하회 등 방향만)와 '
             '지금 시장이 소화 중인 거시 이슈(연준 경로·물가·고용·유가·지정학).\n'
-            '[이번 주 일정] 앞으로 5거래일 내 미국 경제지표·연준 일정·주요 기업 실적 발표와 '
-            '각각의 관전 포인트.')
+            '[이번 주 일정] 앞으로 5거래일 내 미국 경제지표 발표·FOMC 같은 공식 일정만과 '
+            '각각의 관전 포인트. ★기업 실적 발표 일정은 쓰지 마라.')
         # 2026-12-03 고장 수리(사용자 지시): 무료 등급에서 2.5-flash 한도가 없어 첫 호출부터 429
         #   → 무료 등급 텍스트 모델 2.5-flash-lite(분당 10 · 하루 20)로 교체. 검색 그라운딩은 그대로.
         #   한 실행당 최대 2번(첫 시도 + 재시도 1번) · 429 는 재시도 없이 바로 시황 생략.
@@ -3466,12 +3466,14 @@ def _first_sentences(t, n=3):
 
 
 _AI_DROP_PHRASES = ('확인되지 않', '검색 결과', '정보가 없')   # v12: 이런 말이 든 문장은 통째로 뺌
-_AI_NO_NUM = ('금리·환율', '매크로 이슈')                      # v12: 이 두 칸은 숫자 문장(% · bp) 뺌(지수 숫자는 위 표가 정본)
+_AI_NO_NUM = ('금리·환율', '매크로 이슈')                      # v12: 이 두 칸은 숫자(0~9)가 든 문장 뺌(지수 숫자는 위 표가 정본)
+_AI_SCHEDULE = '이번 주 일정'                                   # v12: 이 칸은 '실적' 든 문장 뺌(기업 실적 일정 금지 · 공식 일정만)
 
 
 def _ai_tail_lines(ai):
     """v12(2026-12-03 사용자 지시) AI 시황 → 메시지 줄. 단락([라벨]) 단위로 모아서:
-    마크다운 기호 지움 → 위 세 말이 든 문장 삭제 → 금리·환율 · 매크로 이슈 칸은 % · 숫자+bp 문장 삭제 →
+    마크다운 기호 지움 → 위 세 말이 든 문장 삭제 → 금리·환율 · 매크로 이슈 칸은 숫자(0~9) 든 문장 삭제 →
+    이번 주 일정 칸은 '실적' 든 문장 삭제 →
     단락마다 앞 3문장 → 소제목 <b> · 단락 사이 빈 줄 하나. 문장이 다 빠진 단락은 칸째 뺌. 다 빠지면 []."""
     import re as _re
     import html as _h
@@ -3494,7 +3496,9 @@ def _ai_tail_lines(ai):
         sents = [x.strip() for x in _re.split(r'(?<=다\.)\s+', body) if x.strip()]
         sents = [x for x in sents if not any(k in x for k in _AI_DROP_PHRASES)]
         if lb in _AI_NO_NUM:
-            sents = [x for x in sents if not _re.search(r'%|퍼센트|\d\s*(bp|bps|베이시스)', x, _re.I)]
+            sents = [x for x in sents if not _re.search(r'[0-9]', x)]
+        if lb == _AI_SCHEDULE:
+            sents = [x for x in sents if '실적' not in x]
         sents = sents[:3]
         if not sents:
             continue
